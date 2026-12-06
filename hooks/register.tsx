@@ -24,6 +24,7 @@ import {
   treeOf,
   usd,
   safeText,
+  ASK_AFTER_MS,
 } from './logic'
 import { DS_ACCENT, DS_RAISED, DS_SAGE, DS_SUCCESS, DS_TEXT, DS_TEXT_MUTED, ORANGE, conductorLines, modelColor } from './pixels'
 import { ICON_ALT, badgeSvg, iconSvg, infoSvg } from './icons'
@@ -46,6 +47,10 @@ const isSimpleView = (p: Prefs): boolean => p.isSimple !== false
 
 const DEFAULT_PREFS: Prefs = { isAutoOpen: true, isNotify: false, agentBudgetUsd: 1, runBudgetUsd: 5, isFaces: false, isSimple: true, off: [] }
 const ASK_TOOLS = ['AskUserQuestion', 'ExitPlanMode']
+/** How long a call may wait to start before it counts as waiting on the person. */
+const ASK_WAIT_MS = 1500
+/** A moment for a new subagent to show in the agent list. */
+const SPAWN_SETTLE_MS = 300
 
 const snapA = atom({ plugin: 'subagent-zoo', key: 'snap' } as const, { at: 0, agents: [] } as Snapshot, { shape: 'snap-2' })
 const stepsA = atom({ plugin: 'subagent-zoo', key: 'steps' } as const, {} as Record<string, Step[]>, { shape: 'steps-2' })
@@ -360,9 +365,21 @@ async function openPane($: EngineInterface): Promise<boolean> {
   return opened.isPlaced
 }
 
-async function markAsk($: EngineInterface, loop: string, tool: string): Promise<void> {
-  const since = await $.clock.now()
+async function markAsk($: EngineInterface, loop: string, tool: string, at?: number): Promise<void> {
+  const since = at ?? (await $.clock.now())
   await safe(update($, asksA, all => ({ ...all, [loop]: { tool, since } })))
+}
+
+/** Calls made but not yet running, by id: one still here after a moment is waiting on the person. */
+const notRunYet = new Set<string>()
+
+async function watchForAsk($: EngineInterface, loop: string, tool: string, id: string, since: number): Promise<void> {
+  await $.clock.sleep(ASK_WAIT_MS)
+  if (!notRunYet.has(id)) return
+  await markAsk($, loop, tool, since)
+  // still waiting once it counts as "needs you": tell the status line and alerts now, not at the next poll
+  await $.clock.sleep(Math.max(0, ASK_AFTER_MS - ASK_WAIT_MS))
+  if (notRunYet.has(id)) await poll($)
 }
 
 async function clearAsk($: EngineInterface, loop: string): Promise<void> {
@@ -488,6 +505,57 @@ async function afterCall(
   }
 }
 
+/** `/subagent-zoo` and `/subagents`: change a setting, or open the pane. The reply is for the person alone. */
+async function runCommand($: EngineInterface, args: string): Promise<{ text: string; isTextDisplayOnly: true }> {
+  const [what, which, amount] = args.trim().toLowerCase().split(/\s+/)
+  const prefs = await read($, prefsA)
+  const money = Number(amount)
+  const isMoney = Number.isFinite(money) && money >= 0
+  const changed: Prefs | undefined =
+    what === 'auto' && (which === 'on' || which === 'off')
+      ? { ...prefs, isAutoOpen: which === 'on' }
+      : what === 'notify' && (which === 'on' || which === 'off')
+        ? { ...prefs, isNotify: which === 'on' }
+        : what === 'faces' && (which === 'on' || which === 'off')
+          ? withLook(prefs, which === 'on' ? 'faces' : 'icons')
+        : what === 'simple' && (which === 'on' || which === 'off')
+          ? { ...prefs, isSimple: which === 'on' }
+        : what === 'look' && (which === 'icons' || which === 'faces' || which === 'animals')
+          ? withLook(prefs, which)
+        : what === 'budget' && which === 'agent' && isMoney
+          ? { ...prefs, agentBudgetUsd: money }
+          : what === 'budget' && which === 'run' && isMoney
+            ? { ...prefs, runBudgetUsd: money }
+            : undefined
+  if (changed) {
+    await update($, prefsA, () => changed)
+    await $.store.set(PREFS_KEY, changed)
+  } else {
+    await update($, closedA, () => false)
+    await openPane($)
+    await safe(poll($))
+  }
+  const budget = (n: number): string => (n > 0 ? usd(n) : 'off')
+
+  return {
+    text: changed
+      ? `Subagent Zoo: auto-open ${changed.isAutoOpen ? 'on' : 'off'}, desktop alerts ${changed.isNotify ? 'on' : 'off'}, simple view ${isSimpleView(changed) ? 'on' : 'off'}, look ${lookOf(changed)}, budget per agent ${budget(changed.agentBudgetUsd)}, per run ${budget(changed.runBudgetUsd)} (estimates).`
+      : 'Subagents pane opened.',
+    // For the person alone: the reply never goes into a model request.
+    isTextDisplayOnly: true,
+  }
+}
+
+async function openAfterSpawn($: EngineInterface): Promise<void> {
+  await $.clock.sleep(SPAWN_SETTLE_MS)
+  ensurePolling($)
+  await poll($)
+  const [snap, prefs, isClosed] = await Promise.all([read($, snapA), read($, prefsA), read($, closedA)])
+  if (snap.agents.some(isLive) && prefs.isAutoOpen && !isClosed) {
+    await openPane($)
+  }
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     // the zoo's own name, and the plain word people try first
@@ -521,62 +589,15 @@ export const register: Register = on => {
     return next(e)
   })
 
-  for (const command of ['subagent-zoo', 'subagents']) on('command.run', { command }, async ($, e) => {
-    const [what, which, amount] = e.args.trim().toLowerCase().split(/\s+/)
-    const prefs = await read($, prefsA)
-    const money = Number(amount)
-    const isMoney = Number.isFinite(money) && money >= 0
-    const changed: Prefs | undefined =
-      what === 'auto' && (which === 'on' || which === 'off')
-        ? { ...prefs, isAutoOpen: which === 'on' }
-        : what === 'notify' && (which === 'on' || which === 'off')
-          ? { ...prefs, isNotify: which === 'on' }
-          : what === 'faces' && (which === 'on' || which === 'off')
-            ? withLook(prefs, which === 'on' ? 'faces' : 'icons')
-          : what === 'simple' && (which === 'on' || which === 'off')
-            ? { ...prefs, isSimple: which === 'on' }
-          : what === 'look' && (which === 'icons' || which === 'faces' || which === 'animals')
-            ? withLook(prefs, which)
-          : what === 'budget' && which === 'agent' && isMoney
-            ? { ...prefs, agentBudgetUsd: money }
-            : what === 'budget' && which === 'run' && isMoney
-              ? { ...prefs, runBudgetUsd: money }
-              : undefined
-    if (changed) {
-      await update($, prefsA, () => changed)
-      await $.store.set(PREFS_KEY, changed)
-    } else {
-      await update($, closedA, () => false)
-      await openPane($)
-      await safe(poll($))
-    }
-    const budget = (n: number): string => (n > 0 ? usd(n) : 'off')
+  // our own two commands, answered with a reply for the person alone
+  on('command.run', { command: 'subagent-zoo' }, async ($, e) => runCommand($, e.args))
+  on('command.run', { command: 'subagents' }, async ($, e) => runCommand($, e.args))
 
-    return {
-      text: changed
-        ? `Subagent Zoo: auto-open ${changed.isAutoOpen ? 'on' : 'off'}, desktop alerts ${changed.isNotify ? 'on' : 'off'}, simple view ${isSimpleView(changed) ? 'on' : 'off'}, look ${lookOf(changed)}, budget per agent ${budget(changed.agentBudgetUsd)}, per run ${budget(changed.runBudgetUsd)} (estimates).`
-        : 'Subagents pane opened.',
-      // For the person alone: the reply never goes into a model request.
-      isTextDisplayOnly: true,
-    }
-  })
-
+  // A subagent starts: the spawn goes on untouched; the pane opens a moment later.
   on('agent.spawn', async ($, e, next) => {
-    const started = await next(e)
-    if (started.agentId) {
-      await safe(
-        (async () => {
-          ensurePolling($)
-          await poll($)
-          const [prefs, isClosed] = await Promise.all([read($, prefsA), read($, closedA)])
-          if (prefs.isAutoOpen && !isClosed) {
-            await openPane($)
-          }
-        })(),
-      )
-    }
+    void safe(openAfterSpawn($))
 
-    return started
+    return next(e)
   })
 
   on('ui.close', async ($, e, next) => {
@@ -585,16 +606,6 @@ export const register: Register = on => {
     }
 
     return next(e)
-  })
-
-  // A permission ask: the loop may wait on the person until its call ends.
-  on('tool.check', async ($, e, next) => {
-    const verdict = await next(e)
-    if (verdict.decision === 'ask') {
-      await safe(markAsk($, e.agentId ?? MAIN, e.tool))
-    }
-
-    return verdict
   })
 
   on('tool.call', async ($, e, next) => {
@@ -621,6 +632,10 @@ export const register: Register = on => {
       }
       if (ASK_TOOLS.includes(e.tool)) {
         await markAsk($, loop, e.tool)
+      } else {
+        // not running yet after a moment: the call waits on the person's OK
+        notRunYet.add(added.id)
+        void safe(watchForAsk($, loop, e.tool, added.id, startedAt))
       }
       if (e.agentId) {
         ensurePolling($)
@@ -629,6 +644,7 @@ export const register: Register = on => {
       // the view misses this step; the call goes on
     }
     const ran = await next(e)
+    if (step) notRunYet.delete(step.id)
     await safe(afterCall($, loop, e.tool, input, step, touch, ran))
 
     return ran
@@ -637,6 +653,7 @@ export const register: Register = on => {
   // Allowed and about to run: any permission ask on this call is settled
   // (a long Agent call must not read as "needs you" while its children work).
   on('tool.run', async ($, e, next) => {
+    notRunYet.delete(e.tool_use_id)
     if (!ASK_TOOLS.includes(e.tool)) {
       await safe(clearAsk($, e.agentId ?? MAIN))
     }
@@ -685,7 +702,7 @@ export const register: Register = on => {
   // The side pane, in the native agents-pane style: the orchestrator on top,
   // agents grouped by what you must do, children as a tree under their parent.
   // The pane's wheel and scroll keys move its own window, under the fixed header.
-  on('ui.scroll', { component: 'Pane', requestId: PANE }, async ($, e) => {
+  on('ui.scroll', { component: 'Pane', requestId: 'subagent-zoo' }, async ($, e) => {
     const view = (await read($, expandedA)).settings === true ? 'settings' : 'main'
     const max = scrollMax[view] ?? 0
     // a page key moves a window's height; Home and End go to the ends
@@ -694,7 +711,7 @@ export const register: Register = on => {
     return {}
   })
 
-  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+  on('ui.render', { component: 'Pane', requestId: 'subagent-zoo' }, async ($, e) => {
     const els = $.ui.resolve(e)
     const { Box, Button, Text } = els
     // Our own icons where the surface draws Svg (as an image); text marks on the terminal.
@@ -1128,7 +1145,7 @@ export const register: Register = on => {
     const runTree = treeOf(snap.agents).filter(t => runIds.has(t.agent.id)).slice(0, 14)
     const runFrom = snap.runStartedAt ?? Math.min(now, ...runTree.map(t => t.agent.startTime))
     const runTo = snap.runEndedAt ?? now
-    const bars = barsOf(runTree, steps, now, (a, h) => barColor(modelColor(a.model), h), health).map(b => {
+    const bars = barsOf(runTree, steps, now, (a, state) => barColor(modelColor(a.model), state), health).map(b => {
       const a = runTree.find(t => t.agent.id === b.id)?.agent
       const state = a ? HEALTH_WORD[health(a)] : ''
 

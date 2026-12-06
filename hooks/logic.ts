@@ -175,11 +175,11 @@ export const budgetAlerts = (
   return [...perAgent, ...perRun]
 }
 
-export const healthColor = (h: Health): string =>
-  ({ ok: 'success', 'needs-you': 'permission', looping: 'warning', stuck: 'warning', zombie: 'error', waiting: 'suggestion', failed: 'error', killed: 'inactive', done: 'inactive' })[h]
+export const healthColor = (state: Health): string =>
+  ({ ok: 'success', 'needs-you': 'permission', looping: 'warning', stuck: 'warning', zombie: 'error', waiting: 'suggestion', failed: 'error', killed: 'inactive', done: 'inactive' })[state]
 
-export const dot = (h: Health): string =>
-  ({ ok: '●', 'needs-you': '?', looping: '↻', stuck: '▲', zombie: '✖', waiting: '◌', failed: '✖', killed: '■', done: '✓' })[h]
+export const dot = (state: Health): string =>
+  ({ ok: '●', 'needs-you': '?', looping: '↻', stuck: '▲', zombie: '✖', waiting: '◌', failed: '✖', killed: '■', done: '✓' })[state]
 
 export const HEALTH_WORD: Record<Health, string> = {
   ok: 'working',
@@ -194,8 +194,8 @@ export const HEALTH_WORD: Record<Health, string> = {
 }
 
 /** Problems first, then working, then finished. */
-export const healthRank = (h: Health): number =>
-  ({ 'needs-you': 0, looping: 1, stuck: 1, zombie: 1, failed: 2, ok: 3, waiting: 3, done: 4, killed: 4 })[h]
+export const healthRank = (state: Health): number =>
+  ({ 'needs-you': 0, looping: 1, stuck: 1, zombie: 1, failed: 2, ok: 3, waiting: 3, done: 4, killed: 4 })[state]
 
 /** Agents in tree order with their depth: children under their parent. */
 export const treeOf = (agents: AgentView[]): { agent: AgentView; depth: number }[] => {

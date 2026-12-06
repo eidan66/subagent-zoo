@@ -1,5 +1,5 @@
 import type { AgentInfo, SessionUsage } from 'claude-code'
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 import type { AgentView, Step } from '../types'
 import { conductorLines, halfBlocks, modelColor } from './pixels'
@@ -141,6 +141,14 @@ type On = Parameters<Extract<Parameters<typeof test>[1], Function>>[1]
 // the full view unless a test says otherwise; Simple view is the default for a new person
 let storedPrefs: unknown = { isSimple: false }
 let storedRuns: unknown
+// what a test watches of the status line and the poll timer
+let seenStatus: ((text: unknown) => void) | undefined
+let seenEvery: ((e: unknown) => void) | undefined
+// a test on the kit's own clock (mock.clock) leaves the clock hooks to it
+let isKitClock = false
+
+/** Long enough for the (stubbed) short waits to pass. */
+const settle = (): Promise<void> => new Promise<void>(done => setTimeout(() => done(), 150))
 const engine = (on: On, clock: { t: number }, agents: AgentInfo[] = [live], toasts: string[] = [], toolAnswer?: (e: unknown) => unknown) => {
   on('command.register', () => ({ value: { command: 'subagents' } }))
   on('store.get', (_, args) => {
@@ -148,20 +156,32 @@ const engine = (on: On, clock: { t: number }, agents: AgentInfo[] = [live], toas
 
     return { value: key === 'prefs' ? storedPrefs : key === 'runs' ? storedRuns : undefined }
   })
-  on('ui.status', () => ({ value: undefined }))
+  on('ui.status', (_, text) => {
+    seenStatus?.(text)
+
+    return { value: undefined }
+  })
   on('ui.toast', (_, text) => {
     toasts.push(JSON.stringify(text))
 
     return { value: undefined }
   })
-  on('clock.every', () => ({ value: undefined }))
-  // the batch of tool-call notes is written after a real short wait, as in the app
-  on('clock.sleep', async () => {
-    await new Promise(done => setTimeout(done, 50))
+  const isOwnClock = !isKitClock
+  isKitClock = false
+  if (isOwnClock) {
+    on('clock.every', (_, e) => {
+      seenEvery?.(e)
 
-    return { value: undefined }
-  })
-  on('clock.now', () => ({ value: clock.t }))
+      return { value: undefined }
+    })
+    // the batch of tool-call notes is written after a real short wait, as in the app
+    on('clock.sleep', async () => {
+      await new Promise(done => setTimeout(done, 50))
+
+      return { value: undefined }
+    })
+    on('clock.now', () => ({ value: clock.t }))
+  }
   on('agent.list', () => ({ value: agents }))
   on('session.usage', () => ({ value: { startedAt: 0, context: {}, rateLimits: [], cost: { usd: 1.25 } } as unknown as SessionUsage }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -212,23 +232,61 @@ test('a narrow pane keeps the rows short', async ($, on) => {
   await ui.unmount()
 })
 
-test('a permission ask that lasts shows "needs you" in the pane and band', async ($, on) => {
+test('a call that starts running at once is never "needs you"', async ($, on) => {
   const clock = { t: NOW }
-  engine(on, clock)
-  on('tool.check', () => ({ decision: 'ask' }))
+  const statuses: string[] = []
+  seenStatus = text => statuses.push(JSON.stringify(text))
+  engine(on, clock, [live], [], async () => {
+    clock.t = NOW + 5000
+    await settle()
+    await settle()
 
-  await $.tool.check({ tool: 'Bash', input: { command: 'rm -rf build' }, agentId: 'a1' })
-  clock.t = NOW + 5000
+    return { result: {} }
+  })
+  // the engine runs the call: its tool.run comes before the wait is over
+  on('tool.run', () => ({ result: {} }))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await Promise.all([
+    $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1', tool_use_id: 't9' } as unknown as Parameters<typeof $.tool.call>[0]),
+    $.tool.run({ tool: 'Bash', command: 'ls', agentId: 'a1', tool_use_id: 't9' } as unknown as Parameters<typeof $.tool.run>[0]),
+  ])
+  seenStatus = undefined
+  expect(statuses.join()).not.toContain('needs you')
+})
+
+/** The engine asks the person about every call, and the answer (yes) comes a minute on. */
+function askThePerson(on: On, clock: ReturnType<typeof mock.clock>): void {
+  on('tool.check', () => ({ decision: 'ask' as const }))
+  on('classic.PermissionRequest', () => clock.sleep(60_000).then(() => ({ decision: { behavior: 'allow' as const } })))
+}
+
+test('a call not running after a moment is "needs you" in the pane, band and status line, until it runs', async ($, on) => {
+  isKitClock = true
+  const clock = mock.clock(on, { now: NOW })
+  const statuses: string[] = []
+  seenStatus = text => statuses.push(JSON.stringify(text))
+  engine(on, { t: NOW }, [live])
+  askThePerson(on, clock)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const call = $.tool.call({ tool: 'Bash', command: 'rm -rf build', agentId: 'a1' })
+  await clock.advance(5000)
 
   const pane = await $.ui.mount({ ...paneAt(60), surface: 'desktop' })
   expect((await pane.find({ type: 'Text', text: /waiting for your OK/ }))?.text).toContain('Bash')
   expect((await pane.find({ type: 'Text', text: /^NEEDS YOU/ }))?.text).toBe('NEEDS YOU 1')
   await pane.unmount()
-
   const band = await $.ui.mount(BAND)
   expect((await band.find({ type: 'Text', text: /needs you/ }))?.text).toBe('? find auth code needs you')
   await band.unmount()
+  expect(statuses.join()).toContain('1 needs you')
+
+  // the person said yes: the call ran and ended, and "needs you" is gone
+  await clock.advance(60_000)
+  await call
+  const after = await $.ui.mount({ ...paneAt(60), surface: 'desktop' })
+  expect(await after.find({ type: 'Text', text: /^NEEDS YOU/ })).toBeUndefined()
+  await after.unmount()
+  seenStatus = undefined
 })
 
 test('the band stays out of the way with no live agents', async ($, on) => {
@@ -265,14 +323,14 @@ test('nested subagents: a child stays under its parent, even when it has a probl
   const parent: AgentInfo = { ...live, id: 'p1', description: 'plan the refactor', label: 'plan the refactor' }
   const child: AgentInfo = { ...live, id: 'c1', parentId: 'p1', description: 'scan the tests', label: 'scan the tests' }
   const other: AgentInfo = { ...live, id: 'o1', description: 'read the docs', label: 'read the docs', startTime: NOW - 10_000 }
-  const clock = { t: NOW }
-  engine(on, clock, [other, parent, child])
-  on('tool.check', () => ({ decision: 'ask' }))
-
-  // the child waits on a permission: its whole group moves to the top
-  await $.tool.check({ tool: 'Bash', input: { command: 'rm -rf dist' }, agentId: 'c1' })
-  clock.t = NOW + 5000
+  isKitClock = true
+  const clock = mock.clock(on, { now: NOW })
+  engine(on, { t: NOW }, [other, parent, child])
+  askThePerson(on, clock)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  // the child waits on a permission: its whole group moves to the top
+  const call = $.tool.call({ tool: 'Bash', command: 'rm -rf build', agentId: 'c1' })
+  await clock.advance(5000)
 
   for (const columns of [36, 90]) {
     const ui = await $.ui.mount({ ...paneAt(columns), surface: 'desktop' })
@@ -283,6 +341,8 @@ test('nested subagents: a child stays under its parent, even when it has a probl
     expect((await ui.find({ type: 'Text', text: /^└─$/ }))?.text).toBe('└─')
     await ui.unmount()
   }
+  await clock.advance(60_000)
+  await call
 })
 
 test('steps & files: one console for every loop, newest last, plumbing hidden', async ($, on) => {
@@ -307,13 +367,12 @@ test('steps & files: one console for every loop, newest last, plumbing hidden', 
 test('an allowed call that runs long is not "needs you"', async ($, on) => {
   const clock = { t: NOW }
   engine(on, clock)
-  on('tool.check', () => ({ decision: 'ask' }))
   on('tool.run', () => ({ result: {} }))
-
-  await $.tool.check({ tool: 'Agent', input: { description: 'x', prompt: 'y' }, agentId: 'a1' })
-  await $.tool.run({ tool: 'Agent', description: 'x', prompt: 'y', agentId: 'a1' } as unknown as Parameters<typeof $.tool.run>[0])
-  clock.t = NOW + 5000
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  // allowed at once: it starts running, so it never waits on the person
+  await $.tool.run({ tool: 'Agent', description: 'x', prompt: 'y', agentId: 'a1', tool_use_id: 't1' } as unknown as Parameters<typeof $.tool.run>[0])
+  await settle()
+  clock.t = NOW + 5000
 
   const pane = await $.ui.mount({ ...paneAt(60), surface: 'desktop' })
   expect(await pane.find({ type: 'Text', text: /^NEEDS YOU/ })).toBeUndefined()

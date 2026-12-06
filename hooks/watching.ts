@@ -150,7 +150,7 @@ export const barsOf = (
   items: { agent: AgentView; depth: number }[],
   steps: Record<string, Step[]>,
   now: number,
-  colorOf: (a: AgentView, h: Health) => string,
+  colorOf: (a: AgentView, state: Health) => string,
   health: (a: AgentView) => Health,
 ): Bar[] =>
   items.map(({ agent: a, depth }) => ({
@@ -165,8 +165,8 @@ export const barsOf = (
   }))
 
 /** The bar colour: the model's while live, then done, failed or stopped. */
-export const barColor = (modelColor: string, h: Health): string =>
-  h === 'done' ? DS_SUCCESS : h === 'failed' ? RED : h === 'killed' ? DS_TEXT_MUTED : modelColor
+export const barColor = (modelColor: string, state: Health): string =>
+  state === 'done' ? DS_SUCCESS : state === 'failed' ? RED : state === 'killed' ? DS_TEXT_MUTED : modelColor
 
 const cut = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 
@@ -244,7 +244,7 @@ const FACE_TEXT: Record<Health, string> = {
 }
 
 /** A face in text, for the terminal: it blinks now and then while working. */
-export const faceText = (h: Health, tick: number): string => (h === 'ok' && tick % 5 === 4 ? '(-‿-)' : FACE_TEXT[h])
+export const faceText = (state: Health, tick: number): string => (state === 'ok' && tick % 5 === 4 ? '(-‿-)' : FACE_TEXT[state])
 
 // The faces and animals are Microsoft's Fluent Emoji Flat drawings (MIT,
 // licenses/fluent-emoji-LICENSE.txt), copied into fluent.ts by
@@ -287,11 +287,11 @@ const MOVE: Record<Health, string> = {
 
 const ZZ = `<text class="sw-a sw-zz" x="23" y="9" font-size="9" font-family="system-ui,sans-serif" font-weight="700" fill="#B5B1AD">z</text>`
 
-const drawn = (body: string, h: Health, extra: string, title?: string): string =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${FLUENT_SIZE} ${FLUENT_SIZE}" width="16" height="16">${MOTION}<g>${titleTag(title)}<rect width="${FLUENT_SIZE}" height="${FLUENT_SIZE}" fill="#000" fill-opacity="0"/><g class="sw-a ${MOVE[h]}">${body}</g>${h === 'zombie' ? ZZ : ''}${extra}</g></svg>`
+const drawn = (body: string, state: Health, extra: string, title?: string): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${FLUENT_SIZE} ${FLUENT_SIZE}" width="16" height="16">${MOTION}<g>${titleTag(title)}<rect width="${FLUENT_SIZE}" height="${FLUENT_SIZE}" fill="#000" fill-opacity="0"/><g class="sw-a ${MOVE[state]}">${body}</g>${state === 'zombie' ? ZZ : ''}${extra}</g></svg>`
 
 /** A face whose expression is the agent's state, moving a little by state. */
-export const faceSvg = (h: Health, title?: string): string => drawn(FLUENT_FACES[h], h, '', title)
+export const faceSvg = (state: Health, title?: string): string => drawn(FLUENT_FACES[state], state, '', title)
 
 // ── Animals (another look) ───────────────────────────────────────────────────
 
@@ -333,11 +333,11 @@ export const animalOf = (id: string): string => {
 }
 
 /** The animal, moving by state, with a dot in the state's colour at its corner: the animal itself does not change face. */
-export const animalSvg = (animal: string, h: Health, stateColor: string, title?: string): string =>
+export const animalSvg = (animal: string, state: Health, stateColor: string, title?: string): string =>
   drawn(
     FLUENT_ANIMALS[animal] ?? FLUENT_ANIMALS.cat ?? '',
-    h,
-    `<circle class="sw-a${h === 'needs-you' ? ' sw-pulse' : ''}" cx="26.5" cy="26.5" r="4.6" fill="${stateColor}" stroke="#292929" stroke-width="2"/>`,
+    state,
+    `<circle class="sw-a${state === 'needs-you' ? ' sw-pulse' : ''}" cx="26.5" cy="26.5" r="4.6" fill="${stateColor}" stroke="#292929" stroke-width="2"/>`,
     title,
   )
 
@@ -346,8 +346,8 @@ const EYES: Record<Health, string> = {
 }
 
 /** An animal in text, for the terminal; the eyes by state, blinking now and then while working. */
-export const animalText = (animal: string, h: Health, tick: number): string => {
-  const e = h === 'ok' && tick % 5 === 4 ? '-' : EYES[h]
+export const animalText = (animal: string, state: Health, tick: number): string => {
+  const e = state === 'ok' && tick % 5 === 4 ? '-' : EYES[state]
   const face = /cat|tiger|lion/.test(animal)
     ? `=${e}ω${e}=`
     : /fox|wolf/.test(animal)
@@ -358,7 +358,7 @@ export const animalText = (animal: string, h: Health, tick: number): string => {
           ? `ʕ${e}ᴥ${e}ʔ`
           : `(${e}ᴥ${e})`
 
-  return face + (h === 'needs-you' ? '?' : h === 'zombie' ? 'z' : '')
+  return face + (state === 'needs-you' ? '?' : state === 'zombie' ? 'z' : '')
 }
 
 // ── Replay ───────────────────────────────────────────────────────────────────
