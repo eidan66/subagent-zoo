@@ -2,7 +2,10 @@
 // hooks/fluent.ts, as the module cannot load npm packages when it runs.
 //
 //   npm pack @iconify-json/fluent-emoji-flat && tar -xzf iconify-json-fluent-emoji-flat-*.tgz
-//   node scripts/vendor-fluent.mjs package/icons.json
+//   node scripts/vendor-fluent.mjs
+//
+// It reads only ./package/icons.json (where npm pack unpacks the set) and
+// takes no path from the command line.
 //
 // Art: Microsoft Fluent Emoji (https://github.com/microsoft/fluentui-emoji), MIT.
 // Its license is kept in licenses/fluent-emoji-LICENSE.txt.
@@ -27,9 +30,7 @@ export const FACES = {
   done: 'smiling-face-with-smiling-eyes',
 }
 
-const source = process.argv[2]
-if (!source) throw new Error('usage: node scripts/vendor-fluent.mjs <path to @iconify-json/fluent-emoji-flat icons.json>')
-const set = JSON.parse(readFileSync(source, 'utf8'))
+const set = JSON.parse(readFileSync(join(process.cwd(), 'package', 'icons.json'), 'utf8'))
 const body = name => {
   const icon = set.icons[name]
   if (!icon?.body) throw new Error(`missing in the set: ${name}`)

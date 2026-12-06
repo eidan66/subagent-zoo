@@ -49,6 +49,26 @@ Open it any time with `/subagents`.
 - **Secrets hidden.** API keys, tokens and passwords show as `•••`.
 - **Fast with many agents.** A tool call costs the same at 10 or 400 agents.
 
+## Security checks
+
+Last run: 6 Dec 2026, on version 0.1.0.
+
+| Check | Result |
+|---|---|
+| [Snyk Code](https://snyk.io/product/snyk-code/) (static code analysis) | ✅ 0 issues |
+| Snyk Open Source (third-party packages) | ✅ None to check: the mod uses no npm packages |
+| Secret scan (keys and tokens in the files) | ✅ None found |
+| Attack tests: escape codes, hidden text-direction marks, secrets on screen, code in agent names | ✅ 4 tests pass |
+| Slow-pattern test (text built to freeze the secret filter) | ✅ Every pattern under 2 ms |
+| Token check (same prompt with and without the mod) | ✅ Same context sent |
+| Plugin tests | ✅ 51 of 51 pass |
+
+Run the code scan yourself:
+
+```bash
+npx snyk@latest code test
+```
+
 ## Commands
 
 | Command | Does |
