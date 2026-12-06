@@ -1,0 +1,13 @@
+{
+  "name": "subagent-zoo",
+  "description": "Subagent Zoo: see what your Claude Code subagents are doing, live, as animals.",
+  "owner": {
+    "name": "DevSpirit"
+  },
+  "plugins": [
+    {
+      "name": "subagent-zoo",
+      "source": "./"
+    }
+  ]
+}

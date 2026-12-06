@@ -1,0 +1,19 @@
+Copyright (c) 2026 DevSpirit. All rights reserved.
+
+You may install and use Subagent Zoo for your own work, personal or commercial.
+
+You may not copy, modify, merge, publish, distribute, sublicense or sell the
+software or any part of it, or make works based on it, without written
+permission from DevSpirit.
+
+The animal and face drawings in hooks/fluent.ts are Microsoft Fluent Emoji,
+licensed under the MIT License. Their notice is in
+licenses/fluent-emoji-LICENSE.txt and applies to those drawings only.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

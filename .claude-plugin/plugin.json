@@ -1,0 +1,19 @@
+{
+  "name": "subagent-zoo",
+  "version": "0.1.0",
+  "description": "Subagent Zoo: a live viewer for Claude Code subagents. See what each subagent and the orchestrator are doing, as animals, in a side pane (desktop app and terminal). Watch only.",
+  "types": "./types/index.d.ts",
+  "keywords": [
+    "claude code",
+    "subagents",
+    "subagent viewer",
+    "subagent monitor",
+    "agents",
+    "orchestrator",
+    "dashboard"
+  ],
+  "license": "SEE LICENSE IN LICENSE",
+  "author": {
+    "name": "DevSpirit"
+  }
+}
