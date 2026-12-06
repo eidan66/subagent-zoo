@@ -1,6 +1,6 @@
 {
   "name": "subagent-zoo",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Subagent Zoo: a live viewer for Claude Code subagents. See what each subagent and the orchestrator are doing, as animals, in a side pane (desktop app and terminal). Watch only.",
   "types": "./types/index.d.ts",
   "keywords": [
@@ -15,5 +15,7 @@
   "license": "SEE LICENSE IN LICENSE",
   "author": {
     "name": "DevSpirit"
-  }
+  },
+  "homepage": "https://github.com/eidan66/subagent-zoo",
+  "repository": "https://github.com/eidan66/subagent-zoo"
 }

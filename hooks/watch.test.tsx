@@ -7,7 +7,7 @@ import { badgeSvg, iconSvg, infoSvg } from './icons'
 import { budgetAlerts, clean, conflictsOf, describeCall, redact, safeText, healthOf, isLooping, layoutOf, totalTokensOf, treeOf } from './logic'
 import { estimateRows, nextOffset } from './frame'
 import { applyOps } from './queue'
-import { AWAY_MS, barsOf, burnOf, changeOf, changedFiles, ago, eventsOf, ANIMALS, animalOf, animalSvg, animalsFor, animalText, faceSvg, faceText, outcomeOf, skillsOf, summaryOf, isRecapEmpty, mergeTouch, momentOf, recapOf, seenStep, timelineSvg, timelineText } from './watching'
+import { AWAY_MS, agentTypeOf, barsOf, burnOf, changeOf, changedFiles, ago, eventsOf, ANIMALS, animalOf, animalSvg, animalsFor, animalText, faceSvg, faceText, outcomeOf, skillsOf, summaryOf, isRecapEmpty, mergeTouch, momentOf, recapOf, seenStep, timelineSvg, timelineText } from './watching'
 
 // The test realm has timers; the module's types do not declare them.
 declare const setTimeout: (run: (value?: unknown) => void, ms: number) => unknown
@@ -140,9 +140,14 @@ type On = Parameters<Extract<Parameters<typeof test>[1], Function>>[1]
 
 // the full view unless a test says otherwise; Simple view is the default for a new person
 let storedPrefs: unknown = { isSimple: false }
+let storedRuns: unknown
 const engine = (on: On, clock: { t: number }, agents: AgentInfo[] = [live], toasts: string[] = [], toolAnswer?: (e: unknown) => unknown) => {
   on('command.register', () => ({ value: { command: 'subagents' } }))
-  on('store.get', (_, args) => ({ value: (args as { key?: string }).key === 'prefs' ? storedPrefs : undefined }))
+  on('store.get', (_, args) => {
+    const key = (args as { key?: string }).key
+
+    return { value: key === 'prefs' ? storedPrefs : key === 'runs' ? storedRuns : undefined }
+  })
   on('ui.status', () => ({ value: undefined }))
   on('ui.toast', (_, text) => {
     toasts.push(JSON.stringify(text))
@@ -517,9 +522,13 @@ test('skills: from tool calls and the agent conversation, once each', async () =
 })
 
 test('past runs: one line of numbers per finished run', async () => {
-  const agents = [agent({ id: 'a', usd: 0.3, totalTokens: 9000, description: 'big' }), agent({ id: 'b', usd: 0.1, status: 'failed', description: 'small' })]
+  const agents = [agent({ id: 'a', type: 'Explore', usd: 0.3, totalTokens: 9000, description: 'read the secret plan' }), agent({ id: 'b', usd: 0.1, status: 'failed', description: 'small' })]
   const r = summaryOf(agents, a => healthOf(a, [], NOW), NOW - 60_000, NOW)
-  expect(r).toEqual({ startedAt: NOW - 60_000, endedAt: NOW, agents: 2, failed: 1, tokens: 14_000, usd: 0.4, top: 'big' })
+  // the costliest agent's type is kept, never its task text
+  expect(r).toEqual({ startedAt: NOW - 60_000, endedAt: NOW, agents: 2, failed: 1, tokens: 14_000, usd: 0.4, top: 'Explore' })
+  expect(JSON.stringify(r)).not.toContain('secret plan')
+  expect(agentTypeOf('general-purpose')).toBe('general-purpose')
+  expect(agentTypeOf('Review the scroll frame')).toBe('')
   expect([ago(10_000), ago(5 * 60_000), ago(3 * 3_600_000), ago(2 * 86_400_000)].join()).toBe('now,5m,3h,2d')
 })
 
@@ -549,6 +558,22 @@ test('the pane: a run that ends goes to Past runs and to the store; skills show 
   await ui.press({ key: 'toggle-past' })
   expect((await ui.find({ type: 'Text', text: /agent · / }))?.text).toContain('1 agent · ')
   await ui.unmount()
+})
+
+test('past runs saved by an older version lose their task text when the mod starts', async ($, on) => {
+  const old = [{ startedAt: 1, endedAt: 2, agents: 1, failed: 0, tokens: 10, usd: 0.1, top: 'read the secret plan' }, { startedAt: 3, endedAt: 4, agents: 1, failed: 0, tokens: 10, usd: 0.1, top: 'Explore' }]
+  storedRuns = old
+  engine(on, { t: NOW }, [])
+  let saved: unknown
+  on('store.set', (_, args) => {
+    if (args.key === 'runs') saved = args.value
+
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(JSON.stringify(saved)).not.toContain('secret plan')
+  expect((saved as { top: string }[]).map(r => r.top)).toEqual(['', 'Explore'])
+  storedRuns = undefined
 })
 
 test('watch only: a tool call runs once and its result comes back unchanged, even when the clock fails', async ($, on) => {
