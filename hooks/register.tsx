@@ -30,7 +30,7 @@ import { ICON_ALT, badgeSvg, iconSvg, infoSvg } from './icons'
 import type { IconName } from './icons'
 import { estimateRows, lastOffset, nextOffset } from './frame'
 import { type Hot, type Op, applyOps } from './queue'
-import { ago, barColor, barsOf, burnOf, changeOf, changedFiles, eventsOf, animalOf, animalSvg, animalsFor, animalText, faceSvg, faceText, isRecapEmpty, outcomeOf, mergeTouch, momentOf, perMinute, recapOf, seenStep, skillsOf, summaryOf, timelineSvg, timelineText } from './watching'
+import { agentTypeOf, ago, barColor, barsOf, burnOf, changeOf, changedFiles, eventsOf, animalOf, animalSvg, animalsFor, animalText, faceSvg, faceText, isRecapEmpty, outcomeOf, mergeTouch, momentOf, perMinute, recapOf, seenStep, skillsOf, summaryOf, timelineSvg, timelineText } from './watching'
 
 // JSX compiles to calls of a global `h`: never name a variable `h` in this file.
 const PANE = 'subagent-zoo'
@@ -503,7 +503,10 @@ export const register: Register = on => {
     await safe(update($, prefsA, () => ({ ...DEFAULT_PREFS, ...stored })))
     const storedRuns = await $.store.get(RUNS_KEY)
     if (Array.isArray(storedRuns)) {
-      await safe(update($, runsA, () => (storedRuns as RunSummary[]).slice(0, RUNS_KEPT)))
+      // older versions kept the costliest agent's task text; keep its type only
+      const runs = (storedRuns as RunSummary[]).slice(0, RUNS_KEPT).map(r => ({ ...r, top: agentTypeOf(r.top) }))
+      await safe(update($, runsA, () => runs))
+      if (JSON.stringify(runs) !== JSON.stringify(storedRuns)) await safe($.store.set(RUNS_KEY, runs))
     }
     await safe(poll($))
     const snap = await read($, snapA)

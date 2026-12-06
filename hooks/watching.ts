@@ -396,6 +396,9 @@ export const skillsOf = (steps: Step[] | undefined, logs: { kind: string; text: 
 // ── Past runs ────────────────────────────────────────────────────────────────
 
 /** A finished run in one line's worth of numbers. */
+/** An agent type is a short name such as `Explore`; anything else (task text) is not kept. */
+export const agentTypeOf = (type: unknown): string => (typeof type === 'string' && /^[A-Za-z0-9_:.-]{1,40}$/.test(type) ? type : '')
+
 export const summaryOf = (agents: AgentView[], health: (a: AgentView) => Health, startedAt: number, endedAt: number): RunSummary => {
   const costliest = [...agents].sort((x, y) => (y.usd ?? 0) - (x.usd ?? 0) || y.totalTokens - x.totalTokens)[0]
 
@@ -406,7 +409,8 @@ export const summaryOf = (agents: AgentView[], health: (a: AgentView) => Health,
     failed: agents.filter(a => ['failed', 'killed'].includes(health(a))).length,
     tokens: agents.reduce((n, a) => n + a.totalTokens, 0),
     usd: agents.reduce((n, a) => n + (a.usd ?? 0), 0),
-    top: costliest?.description ?? '',
+    // the agent's type only (such as Explore), never its task text: nothing from the conversation is kept
+    top: costliest ? agentTypeOf(costliest.type) : '',
   }
 }
 
